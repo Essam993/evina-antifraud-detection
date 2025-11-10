@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Direct Evina Antifraud Test (via corsproxy.io)</title>
+
+  <!-- CSP: allow required domains for Evina/DCBProtect + Tangerine + corsproxy -->
+  <meta http-equiv="Content-Security-Policy" content="
+    default-src 'self' https:;
+    script-src 'self' 'unsafe-inline' 'unsafe-eval' http://notify.dcbprotect.com http://notify.clfldcbprotect.com https://api.tangerine-digital.com https://corsproxy.io;
+    connect-src 'self' http://notify.dcbprotect.com http://notify.clfldcbprotect.com wss://ws.dcbprotect.com:8080 https://api.tangerine-digital.com https://corsproxy.io https://api.ipify.org;
+    img-src 'self' data: https:;
+    style-src 'self' 'unsafe-inline' https:;
+    frame-src 'self' https:;
+    font-src 'self' https:;
+    object-src 'none';
+    base-uri 'self';
+    form-action 'self';
+  " />
+
+  <link rel="stylesheet" href="./styles.css">
+</head>
+
+<body>
+  <div class="card">
+    <h2>Direct Antifraud (Evina) integration</h2>
+    <p class="muted">
+      This version routes API calls through <code>https://corsproxy.io</code> for local testing.
+      Replace <b>token</b> and <b>resourceKey</b> with valid values.
+    </p>
+
+    <div class="csp-note">
+      If you set a Content-Security-Policy on your domain, make sure to allow:
+      <ul style="margin:6px 0 0 18px">
+        <li>https://notify.dcbprotect.com</li>
+        <li>https://notify.clfldcbprotect.com</li>
+        <li>wss://ws.dcbprotect.com:8080</li>
+        <li>https://api.tangerine-digital.com</li>
+      </ul>
+      (Missing these may produce ft code 2801 / 2804.)
+    </div>
+  </div>
+
+  <div class="card form-wrapper">
+
+    <div class="div">
+      <label>Provider</label>
+      <select id="operatorSelect">
+        <option value="DU">Du</option>
+        <option value="STC_BHR">STC_BHR</option>
+      </select>
+    </div>
+    <div class="div">
+      <label>User ID</label>
+      <input id="userId" type="text" placeholder="Please enter your User Id" />
+    </div>
+    <div class="div">
+      <label>Pack</label>
+      <input id="packName" type="text" placeholder="Please enter your Pack Name" />
+    </div>
+    <div class="div">
+      <label>Plan</label>
+      <input id="planName" type="text" placeholder="Please enter your Plan" />
+    </div>
+    <div class="div">
+      <label>Access token</label>
+      <input id="tokenInput" type="text" placeholder="Please enter your Access Token" />
+    </div>
+    <div class="div">
+      <label>Resource key</label>
+      <input id="resourceInput" type="text" placeholder="Please enter your Resource Key" />
+    </div>
+
+
+    <div style="margin-top:12px">
+      <button id="loadBtn" class="btn">Load Antifraud</button>
+      <button id="subscribe-dailycal" class="btn" style="margin-left:8px;">Subscribe</button>
+    </div>
+
+    <div id="otp-section" style="display: none;
+      margin-top: 12px;
+      background: cornsilk;
+      padding: 10px;
+      border-radius: 5px;
+      border: 1px solid #d3d3d38f;">
+      <label>OTP</label>
+      <input id="otpInput" type="text" placeholder="Enter OTP" />
+      <button id="pinsubmit" class="btn" style="margin-top:10px;">Send</button>
+    </div>
+
+    <div id="status" class="muted small" style="margin-top:10px">Status: idle</div>
+    <div id="warning" class="warning" style="display:none"></div>
+  </div>
+
+  <div class="card">
+    <h3>Debug / Logs</h3>
+    <div id="debug">logs appear here...</div>
+  </div>
+
+  <script src="./scripts.js"> </script>
+</body>
+
+</html>

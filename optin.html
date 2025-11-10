@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Subscription Page</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="card form-wrapper">
+
+    <div class="div">
+      <label>Provider</label>
+      <select id="operatorSelect">
+        <option value="DU">Du</option>
+        <option value="STC_BHR">STC_BHR</option>
+      </select>
+    </div>
+
+    <div class="div">
+      <label>User ID</label>
+      <input id="userId" type="text" placeholder="Enter User ID" />
+    </div>
+
+    <div class="div">
+      <label>Pack</label>
+      <input id="packName" type="text" placeholder="Enter Pack Name" />
+    </div>
+
+    <div class="div">
+      <label>Plan</label>
+      <input id="planName" type="text" placeholder="Enter Plan Name" />
+    </div>
+
+    <div class="div">
+      <label>Access Token</label>
+      <input id="tokenInput" type="text" placeholder="Enter Access Token" />
+    </div>
+
+    <div class="div">
+      <label>Resource Key</label>
+      <input id="resourceInput" type="text" placeholder="Enter Resource Key" />
+    </div>
+
+    <button id="subscribeBtn" class="btn">Subscribe</button>
+    <div id="status" class="muted small" style="margin-top:10px">Status: idle</div>
+    <div id="warning" class="warning" style="display:none"></div>
+  </div>
+
+  <script>
+    async function getUserIP() {
+      try {
+        const res = await fetch('https://corsproxy.io/?url=' + encodeURIComponent('https://api.ipify.org?format=json'));
+        const json = await res.json();
+        return json.ip;
+      } catch {
+        return '0.0.0.0';
+      }
+    }
+
+    const statusEl = document.getElementById('status');
+    const warningEl = document.getElementById('warning');
+    function setStatus(s) { statusEl.textContent = 'Status: ' + s; }
+    function showWarning(msg) { warningEl.style.display = 'block'; warningEl.textContent = msg; }
+
+    document.getElementById('subscribeBtn').addEventListener('click', async () => {
+      const operator = document.getElementById('operatorSelect').value;
+      const userId = document.getElementById('userId').value;
+      const packName = document.getElementById('packName').value;
+      const planName = document.getElementById('planName').value;
+      const token = document.getElementById('tokenInput').value.trim();
+      const resource = document.getElementById('resourceInput').value.trim();
+      const correlatorId = Date.now();
+
+      if (!token || !resource) return showWarning('Token or Resource Key missing');
+      setStatus('Subscribing...');
+
+      const endpoint = 'https://corsproxy.io/?url=' + encodeURIComponent('https://api.tangerine-digital.com/api/sp/v1/subscription/suboptin/');
+      const body = {
+        packName, planName, userId,
+        userIdType: "MSISDN",
+        providerType: "TELECO",
+        providerName: operator,
+        source: "WEB",
+        transactionId: correlatorId,
+        ip: await getUserIP(),
+        userAgent: navigator.userAgent
+      };
+
+      const headers = {
+        'Authorization': 'Bearer ' + token,
+        'Content-Type': 'application/json',
+        'CorrelatorId': correlatorId,
+        'ResourceKey': resource
+      };
+
+      try {
+        const res = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
+        const text = await res.text();
+        console.log('Subscribe response:', text);
+
+        if (res.ok) {
+          setStatus('Subscription success! Redirecting...');
+          // save all data to localStorage for page 2
+          localStorage.setItem('antifraudSession', JSON.stringify({
+            operator, userId, packName, planName, token, resource, correlatorId
+          }));
+          window.location.href = './optinConfirm.html';
+        } else {
+          showWarning('Subscription failed');
+          setStatus('subscribe failed');
+        }
+      } catch (err) {
+        showWarning('Error: ' + err.message);
+        setStatus('subscribe error');
+      }
+    });
+  </script>
+</body>
+</html>

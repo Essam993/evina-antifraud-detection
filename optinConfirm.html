@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Antifraud + OTP</title>
+
+  <meta http-equiv="Content-Security-Policy" content="
+    default-src 'self' https:;
+    script-src 'self' 'unsafe-inline' 'unsafe-eval' http://notify.dcbprotect.com http://notify.clfldcbprotect.com https://api.tangerine-digital.com https://corsproxy.io;
+    connect-src 'self' http://notify.dcbprotect.com http://notify.clfldcbprotect.com wss://ws.dcbprotect.com:8080 https://api.tangerine-digital.com https://corsproxy.io https://api.ipify.org;
+    img-src 'self' data: https:;
+    style-src 'self' 'unsafe-inline' https:;
+    frame-src 'self' https:;
+    font-src 'self' https:;
+    object-src 'none';
+    base-uri 'self';
+    form-action 'self';
+  " />
+
+  <link rel="stylesheet" href="./styles.css" />
+
+  <script>
+    document.addEventListener('DOMContentLoaded', async () => {
+      // Get session data from localStorage
+      const data = JSON.parse(localStorage.getItem('antifraudSession') || '{}');
+      if (!data.token || !data.resource) {
+        alert('Missing session data. Go back and subscribe again.');
+        window.location.href = 'optin.html';
+        return;
+      }
+
+      const { operator, userId, packName, planName, token, resource, correlatorId } = data;
+
+      const statusEl = document.getElementById('status');
+      function setStatus(s, type = '') {
+        statusEl.textContent = 'Status: ' + s;
+        statusEl.className = type;
+      }
+
+      function log(...args) {
+        console.log(...args);
+      }
+
+      // Get user's IP address
+      async function getUserIP() {
+        try {
+          const res = await fetch('https://corsproxy.io/?url=' + encodeURIComponent('https://api.ipify.org?format=json'));
+          const json = await res.json();
+          return json.ip;
+        } catch (e) {
+          console.error('Failed to get IP:', e);
+          return '0.0.0.0';
+        }
+      }
+
+      // Scan for antifraud data
+      function scanForAntifraudData() {
+        const keys = ['DCBProtect', 'antifraud', 'fraudToken', 'protectionToken', 'deviceFingerprint', 'DCBProtectInit', 'dcbprotect'];
+        const res = {};
+        keys.forEach(k => { if (window[k]) res[k] = window[k]; });
+        try {
+          if (window.DCBProtect && typeof window.DCBProtect.get === 'function') {
+            const tok = window.DCBProtect.get('protectionToken') || window.DCBProtect.get('fraudToken');
+            if (tok) res.protectionToken = res.protectionToken || tok;
+          }
+        } catch (e) { /* ignore */ }
+        return res;
+      }
+
+      let antifraudData = {};
+
+      // === STEP 1: Fetch and inject antifraud script ===
+      async function fetchAndInjectAntifraud() {
+        setStatus('fetching antifraud script');
+
+        const antifraudEndpoint = 'https://api.tangerine-digital.com/api/merchant/v1/antifraud/fetch';
+        const proxiedEndpoint = 'https://corsproxy.io/?url=' + encodeURIComponent(antifraudEndpoint);
+
+        const payload = {
+          packName: packName,
+          planName: planName,
+          providerType: "TELECO",
+          providerName: operator,
+          ip: await getUserIP(),
+          userAgent: navigator.userAgent,
+          source: "WEB"
+        };
+
+        try {
+          const res = await fetch(proxiedEndpoint, {
+            method: 'POST',
+            headers: {
+              'Authorization': 'Bearer ' + token,
+              'Content-Type': 'application/json',
+              'CorrelatorId': correlatorId,
+              'ResourceKey': resource
+            },
+            body: JSON.stringify(payload)
+          });
+
+          // read content-type and text; support JSON wrapper or raw JS string
+          const contentType = (res.headers.get('content-type') || '').toLowerCase();
+          let jsText = '';
+          if (contentType.includes('application/json')) {
+            const json = await res.json();
+            jsText = json.jsString || json.js || (json.data && json.data.js) || '';
+            log('Antifraud endpoint returned JSON; extracted js length:', jsText.length);
+          } else {
+            jsText = await res.text();
+            log('Antifraud endpoint returned raw text length:', jsText.length);
+          }
+
+          if (!jsText || !jsText.trim()) throw new Error('Empty JS from antifraud endpoint — check token/resourceKey or server response');
+          log('Antifraud script length:', jsText.length);
+
+          // Heuristic: if returned content is a quoted string literal, wrap it into an inner script
+          const trimmed = jsText.trim();
+          let wrapperUsed = false;
+
+          if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+            // it's probably a JS string literal: assign to window.__dcbprotect_string, then create inner script
+            const assignScript = 'window.__dcbprotect_string = ' + trimmed + ';\n' +
+              '(function(){ try{ var inner = document.createElement("script"); inner.type="text/javascript"; inner.text = window.__dcbprotect_string; (document.head || document.getElementsByTagName("head")[0]).appendChild(inner);} catch(e){ console && console.error(e); }})();\n';
+            const s = document.createElement('script');
+            s.type = 'text/javascript';
+            s.text = assignScript;
+            document.body.appendChild(s);
+            wrapperUsed = true;
+            log('Injected wrapper for quoted-script payload (wrapperUsed=true).');
+          } else {
+            // inject raw JS
+            const s = document.createElement('script');
+            s.type = 'text/javascript';
+            s.defer = false; // ensure immediate execution
+            s.text = jsText;
+
+            const head = document.head || document.getElementsByTagName('head')[0];
+            head.appendChild(s);
+
+            log('✅ Antifraud script injected into <head> and executed.');
+
+          }
+
+          // After injection, dispatch both event names to ensure provider boots
+          try {
+            document.dispatchEvent(new Event('DCBProtectRun'));
+            document.dispatchEvent(new Event('DCBProtect:run'));
+            log('Dispatched DCBProtectRun and DCBProtect:run events.');
+          } catch (err) {
+            log('Error dispatching run events:', err);
+          }
+
+          // Try to call helper methods if present (some providers expose async token getters)
+          try {
+            if (window.DCBProtect && typeof window.DCBProtect.getProtectionToken === 'function') {
+              const tok = await window.DCBProtect.getProtectionToken();
+              if (tok) {
+                antifraudData.protectionToken = tok;
+                log('Retrieved protectionToken via DCBProtect.getProtectionToken().');
+              }
+            } else if (window.DCBProtect && typeof window.DCBProtect.get === 'function') {
+              const tok = window.DCBProtect.get('protectionToken') || window.DCBProtect.get('fraudToken');
+              if (tok) {
+                antifraudData.protectionToken = antifraudData.protectionToken || tok;
+                log('Retrieved token via DCBProtect.get().');
+              }
+            }
+          } catch (e) {
+            log('Error calling DCBProtect helper:', e);
+          }
+
+          // Wait up to 8s for globals to appear
+          const waitStart = Date.now();
+          while (Date.now() - waitStart < 8000) {
+            antifraudData = Object.assign(antifraudData, scanForAntifraudData());
+            if (Object.keys(antifraudData).length > 0) break;
+            await new Promise(r => setTimeout(r, 300));
+          }
+
+          if (Object.keys(antifraudData).length === 0) {
+            // Provide richer diagnostics for backend team
+            log('Antifraud globals not found. Last scanned antifraudData:', antifraudData);
+            // For debugging: show the first 500 characters of fetched script (redact sensitive tokens)
+            const preview = jsText.slice(0, 500).replace(/(token|key|secret|resource|authorization)[^,\n]*/ig, '[REDACTED]');
+            log('Fetched script preview (first 500 chars):', preview);
+            setStatus('antifraud injected (no globals)');
+            return { ok: true, injected: true, globalsFound: false };
+          } else {
+            hideWarning();
+            setStatus('antifraud injected (globals found)');
+            log('Antifraud data detected:', antifraudData);
+            return { ok: true, injected: true, globalsFound: true, antifraudData };
+          }
+          
+        } catch (e) {
+          setStatus('antifraud failed');
+          log('fetchAndInject error:', e);
+          return { ok: false, error: e.message };
+        }
+
+        document.dispatchEvent(new Event('DCBProtectRun'));
+        document.dispatchEvent(new Event('DCBProtect:run'));
+
+      }
+
+      // Execute antifraud injection on page load
+      // Execute antifraud injection *after* DOM is fully ready
+      window.addEventListener('load', async () => {
+        console.log('Window fully loaded — injecting antifraud now');
+        await fetchAndInjectAntifraud();
+      });
+
+      
+      // === STEP 2: OTP submission ===
+      document.getElementById('pinsubmit').addEventListener('click', async () => {
+        const otpValue = document.getElementById('otpInput').value.trim();
+
+        if (!otpValue) {
+          alert('Please enter OTP first');
+          return;
+        }
+
+        setStatus('Verifying OTP...', 'loading');
+
+        // Scan for antifraud data before sending
+        antifraudData = Object.assign(antifraudData, scanForAntifraudData());
+        log('Antifraud data at OTP submission:', antifraudData);
+
+        const verifyEndpoint = 'https://corsproxy.io/?url=' + encodeURIComponent('https://api.tangerine-digital.com/api/sp/v1/subscription/suboptinConfirm/');
+
+        // Build headers with antifraud data
+        const headers = {
+          'Authorization': 'Bearer ' + token,
+          'Content-Type': 'application/json',
+          'CorrelatorId': correlatorId,
+          'ResourceKey': resource
+        };
+
+        // Add antifraud headers if available
+        if (antifraudData.protectionToken) {
+          headers['X-DCBProtect-ProtectionToken'] = String(antifraudData.protectionToken);
+          log('Added X-DCBProtect-ProtectionToken header');
+        }
+        if (antifraudData.fraudToken) {
+          headers['X-DCBProtect-FraudToken'] = String(antifraudData.fraudToken);
+          log('Added X-DCBProtect-FraudToken header');
+        }
+        if (antifraudData.deviceFingerprint) {
+          headers['X-DCBProtect-DeviceFingerprint'] = String(antifraudData.deviceFingerprint);
+          log('Added X-DCBProtect-DeviceFingerprint header');
+        }
+
+        try {
+          log('Sending OTP verification request');
+
+          const res = await fetch(verifyEndpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-cors-headers': JSON.stringify(headers)
+            },
+            body: JSON.stringify({
+              packName,
+              planName,
+              userId,
+              userType: "MSISDN",
+              providerType: "TELECO",
+              providerName: operator,
+              source: "WEB",
+              otp: otpValue,
+              ip: await getUserIP(),
+              userAgent: navigator.userAgent,
+            })
+          });
+
+          const responseText = await res.text();
+          log('OTP verify status:', res.status);
+          log('OTP verify response:', responseText);
+
+          if (res.ok) {
+            setStatus('OTP verified successfully ✅', 'success');
+            log('✅ OTP verified successfully');
+            // Optional: redirect or show success message
+            setTimeout(() => {
+              // window.location.href = 'success.html';
+            }, 2000);
+          } else {
+            setStatus('OTP verification failed ❌', 'error');
+            log('❌ OTP verification failed');
+          }
+        } catch (e) {
+          setStatus('Error verifying OTP', 'error');
+          console.error('OTP verification error:', e);
+          log('Error verifying OTP:', e.message);
+        }
+      });
+    });
+  </script>
+
+</head>
+
+<body>
+  <div class="card">
+    <h2>Step 2: Antifraud + OTP Verification</h2>
+    <p class="muted">
+      This version routes API calls through <code>https://corsproxy.io</code> for local testing.
+      Replace <b>token</b> and <b>resourceKey</b> with valid values.
+    </p>
+
+
+    <p id="status">Status: loading antifraud...</p>
+
+    <div id="otp-section" style="margin-top:20px;">
+      <label>OTP</label>
+      <input id="otpInput" type="text" placeholder="Enter OTP" />
+      <button id="pinsubmit" class="btn" style="margin-top: 10px;">Send</button>
+    </div>
+  </div>
+</body>
+
+</html>
